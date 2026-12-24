@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Müllplan</title>
+<style>
+:root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --text:#1c1f23; --dim:#606770; --line:#d5d9de; --accent:#0277a8; --bad:#b3261e; --ok:#1d7a3c; --mark:#fff2cc; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111417; --card:#1c2025; --text:#e6e8ea; --dim:#9ba3ac; --line:#363c44; --accent:#4db6e2; --bad:#ff8a80; --ok:#7bd394; --mark:#453a14; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif; }
+main { max-width:860px; margin:0 auto; padding:16px 16px 90px; display:grid; gap:16px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; min-width:0; }
+h1 { font-size:1.4rem; margin:0; } h2 { font-size:1.1rem; margin:0 0 10px; }
+p { margin:6px 0; } .dim { color:var(--dim); font-size:.9rem; } .bad { color:var(--bad); } .ok { color:var(--ok); }
+label { display:block; margin:10px 0 4px; font-weight:600; font-size:.92rem; }
+label.inline { display:flex; gap:8px; align-items:center; }
+input,textarea,select,button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:7px 9px; }
+input:not([type=checkbox]):not([type=time]),textarea,select { width:100%; }
+button { cursor:pointer; } button.main { background:var(--accent); border-color:var(--accent); color:var(--card); font-weight:600; }
+button:disabled { opacity:.5; cursor:default; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:12px; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg); border-radius:8px; padding:12px; margin:8px 0 0; font:inherit; }
+table { border-collapse:collapse; width:100%; } th { text-align:left; font-size:.85rem; color:var(--dim); } td,th { padding:3px 4px 3px 0; }
+.scroll { overflow-x:auto; } #plan table { min-width:420px; } #plan td:nth-child(1) { width:160px; }
+.moved { background:var(--mark); border-radius:4px; padding:2px 6px; }
+#qr { display:block; margin-top:12px; border-radius:8px; }
+[hidden] { display:none !important; }
+#bar { position:fixed; inset:auto 0 0 0; background:var(--card); border-top:1px solid var(--line); padding:10px 16px; display:flex; gap:12px; justify-content:center; align-items:center; }
+</style>
+</head>
+<body>
+<main>
+  <section><h1>Müllplan</h1><div id="status"></div></section>
+
+  <section>
+    <h2>Message</h2>
+    <label class="inline"><input type="checkbox" id="enabled"> Send reminders automatically</label>
+    <label for="time">Time (on the day before pickup)</label><input type="time" id="time" required>
+    <label for="person">Whose turn</label><input id="person">
+    <label for="template">Text</label><textarea id="template" rows="11"></textarea>
+    <p class="dim">Filled in automatically: {wochentag} {datum} {tonnen} {name}</p>
+    <label>Preview for the next pickup in the saved plan</label><pre id="preview"></pre>
+  </section>
+
+  <section id="plan">
+    <h2>Plan</h2>
+    <div class="row">
+      <button id="upload">Upload new plan (CSV)</button><input type="file" id="file" accept=".csv" hidden>
+      <button id="download">Download as CSV</button><button id="addRow">Add row</button>
+    </div>
+    <div id="importResult"></div>
+    <label class="inline"><input type="checkbox" id="showPast"> Show past dates</label>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Weekday</th><th>Bin</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>WhatsApp</h2>
+    <p id="waStatus">Loading …</p>
+    <p class="dim" id="waHelp" hidden>On the phone: WhatsApp → Settings → Linked devices → Link a device, then scan this code. The linked account gets no notification for its own messages, so do not use the phone of the person who should be reminded.</p>
+    <img id="qr" alt="QR code for linking WhatsApp" width="300" height="300" hidden>
+    <div class="row"><button id="link" hidden>Link WhatsApp</button><button id="unlink" hidden>Unlink</button></div>
+    <label for="group">Send to group</label><select id="group"></select>
+    <div class="row"><button id="loadGroups">Reload groups</button><span id="groupResult"></span></div>
+    <div class="row"><button id="test">Send test message to the group</button><span id="testResult"></span></div>
+  </section>
+</main>
+<div id="bar"><span id="saveResult"></span><button class="main" id="save" disabled>Save changes</button></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const FIELDS = ["time", "person", "template", "group"];
+const DAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+let rows = [], bins = {}, today = "", dirty = false;
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+async function api(path, body) {
+  const response = await fetch("api/" + path, body === undefined ? {} :
+    { method: "POST", body: body instanceof Blob ? body : JSON.stringify(body) });
+  const data = await response.json().catch(() => ({ error: "The app did not answer (HTTP " + response.status + ")" }));
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function say(id, text, bad) { $(id).textContent = text; $(id).className = bad ? "bad" : "ok"; }
+function changed() { dirty = true; $("save").disabled = false; $("test").disabled = true; say("saveResult", "Unsaved changes", true); schedulePreview(); }
+const german = iso => iso.split("-").reverse().join(".");
+const weekday = iso => iso ? new Date(iso + "T12:00").getDay() : null;
+
+function settings() {
+  const s = { enabled: $("enabled").checked };
+  for (const f of FIELDS) s[f] = $(f).value;
+  return s;
+}
+function field(object, key, type = "text") {
+  return el("input", { type, value: object[key], ariaLabel: key,
+    oninput: e => { object[key] = e.target.value; changed(); } });
+}
+function setOptions(id, options, value) {
+  if (value && !options.some(o => o.value === value)) options.unshift({ value, text: value });
+  $(id).replaceChildren(el("option", { value: "", textContent: "– please choose –" }),
+    ...options.map(o => el("option", { value: o.value, textContent: o.text })));
+  $(id).value = value;
+}
+function binField(row) {
+  const select = el("select", { ariaLabel: "bin", onchange: e => { row.bin = e.target.value; changed(); } },
+    ...Object.entries(bins).map(([name, icon]) => el("option", { value: name, textContent: icon + " " + name })));
+  select.value = row.bin;
+  return select;
+}
+function drawRows() {
+  // The most common weekday is the normal pickup day; others are highlighted.
+  const counts = {};
+  rows.forEach(r => { const d = weekday(r.date); if (d !== null) counts[d] = (counts[d] || 0) + 1; });
+  const usual = Number(Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]);
+  const visible = rows.filter(r => $("showPast").checked || !r.date || r.date >= today);
+  $("rows").replaceChildren(...visible.map(r => {
+    const day = el("span");
+    const showDay = () => {
+      const d = weekday(r.date);
+      day.textContent = d === null ? "" : DAYS[d];
+      day.className = d !== null && d !== usual ? "moved" : "";
+      day.title = day.className ? "Not the usual pickup day" : "";
+    };
+    showDay();
+    const dateField = field(r, "date", "date");
+    dateField.addEventListener("input", showDay);
+    return el("tr", {}, el("td", {}, dateField), el("td", {}, day), el("td", {}, binField(r)),
+      el("td", {}, el("button", { textContent: "✕", title: "Delete", onclick: () => { rows.splice(rows.indexOf(r), 1); drawRows(); changed(); } })));
+  }));
+}
+function drawStatus(data) {
+  const lines = [], s = data.settings;
+  const add = (text, bad) => lines.push(el("p", { textContent: text, className: bad ? "bad" : "" }));
+  const next = data.plan.find(r => r.date > today);
+  if (!data.plan.length) add("No plan yet. Upload one below.", true);
+  else if (!next) add("The plan has ended. Please upload the new one.", true);
+  else {
+    const sent = data.state.sent[next.date];
+    const names = data.plan.filter(r => r.date === next.date).map(r => bins[r.bin] + " " + r.bin);
+    add(`Next pickup: ${DAYS[weekday(next.date)]}, ${german(next.date)}, ${names.join(", ")}` + (sent ? " (reminder sent)" : ""));
+  }
+  if (!s.enabled) add("Automatic reminders are switched off.", true);
+  if (!s.group) add("No WhatsApp group chosen yet, see the bottom of this page.", true);
+  if (data.state.last_error) add("Last attempt failed. " + data.state.last_error, true);
+  lines.push(el("p", { className: "dim", textContent: `Clock of the device: ${german(data.now.slice(0, 10))} ${data.now.slice(11)}` }));
+  $("status").replaceChildren(...lines);
+}
+function show(data) {
+  today = data.now.slice(0, 10);
+  const s = data.settings;
+  rows = data.plan;
+  bins = data.bins;
+  $("enabled").checked = s.enabled;
+  for (const f of ["time", "person", "template"]) $(f).value = s[f];
+  setOptions("group", [...$("group").options].filter(o => o.value).map(o => ({ value: o.value, text: o.textContent })), s.group);
+  drawRows(); drawStatus(data);
+  dirty = false; $("save").disabled = true; $("test").disabled = false;
+  preview();
+}
+let previewTimer;
+function schedulePreview() { clearTimeout(previewTimer); previewTimer = setTimeout(preview, 400); }
+async function preview() {
+  try { $("preview").textContent = (await api("preview", settings())).message; $("preview").className = ""; }
+  catch (e) { $("preview").textContent = e.message; $("preview").className = "bad"; }
+}
+async function loadGroups() {
+  say("groupResult", "Loading …");
+  try {
+    const groups = await api("groups");
+    setOptions("group", groups.map(g => ({ value: g.id, text: g.name })), $("group").value);
+    say("groupResult", `${groups.length} group(s) found`);
+  } catch (e) { say("groupResult", e.message, true); }
+}
+let waState = null, waTimer;
+async function pollWhatsApp() {
+  clearTimeout(waTimer);
+  let w;
+  try { w = await api("status"); } catch (e) { w = { state: "error", error: e.message }; }
+  const text = { connected: `Connected as ${w.account}`, qr: "Waiting for the code to be scanned",
+    connecting: "Connecting …", unlinked: "Not linked yet", error: "Not available" }[w.state];
+  say("waStatus", text + (w.error ? ". " + w.error : ""), w.state !== "connected");
+  $("qr").hidden = $("waHelp").hidden = !w.qr;
+  if (w.qr) $("qr").src = w.qr;
+  $("link").hidden = w.state !== "unlinked";
+  $("unlink").hidden = !["connected", "connecting"].includes(w.state);
+  if (w.state === "connected" && waState !== "connected") loadGroups();
+  waState = w.state;
+  waTimer = setTimeout(pollWhatsApp, w.state === "connected" ? 15000 : 2000);
+}
+
+for (const id of ["enabled", ...FIELDS]) $(id).addEventListener("input", changed);
+$("loadGroups").onclick = loadGroups;
+$("link").onclick = async () => { await api("link", {}).catch(e => say("waStatus", e.message, true)); pollWhatsApp(); };
+$("unlink").onclick = async () => {
+  if (!confirm("Unlink WhatsApp? No reminders are sent until you link it again.")) return;
+  await api("unlink", {}).catch(e => say("waStatus", e.message, true));
+  pollWhatsApp();
+};
+$("showPast").onchange = drawRows;
+$("addRow").onclick = () => { rows.unshift({ date: "", bin: Object.keys(bins)[0] }); drawRows(); changed(); };
+$("download").onclick = () => { location.href = "api/plan.csv"; };
+$("upload").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  try {
+    const r = await api("import", file);
+    rows = r.plan; drawRows(); changed();
+    $("importResult").replaceChildren(
+      el("p", { className: "ok", textContent: `${r.count} dates read, ${german(r.first)} to ${german(r.last)}. Please check the table, then save.` }),
+      ...r.warnings.map(w => el("p", { className: "bad", textContent: w })));
+  } catch (e) { $("importResult").replaceChildren(el("p", { className: "bad", textContent: e.message })); }
+  $("file").value = "";
+};
+$("save").onclick = async () => {
+  $("save").disabled = true;
+  try {
+    await api("settings", settings());
+    show(await api("plan", rows));
+    $("importResult").replaceChildren();
+    say("saveResult", "Saved");
+  } catch (e) { say("saveResult", e.message, true); $("save").disabled = false; }
+};
+$("test").onclick = async () => {
+  if (!confirm("Send a test message to the whole group now?")) return;
+  $("test").disabled = true; say("testResult", "Sending …");
+  try { await api("test", {}); say("testResult", "Sent"); } catch (e) { say("testResult", e.message, true); }
+  $("test").disabled = dirty;
+};
+addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+pollWhatsApp();
+api("overview").then(show).catch(e => { $("status").textContent = e.message; });
+</script>
+</body>
+</html>

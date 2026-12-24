@@ -1,0 +1,10 @@
+{
+  "name": "trash-plan-whatsapp",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "baileys": "7.3.0",
+    "pino": "^9.0.0",
+    "qrcode": "1.5.4"
+  }
+}

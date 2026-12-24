@@ -1,0 +1,15 @@
+name: Trash Plan WhatsApp Bot
+version: "1.0.0"
+slug: trash_plan_whatsapp_bot
+description: Sends a WhatsApp group message the day before each trash pickup
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:trash-can
+panel_title: Müllplan
+# Used only to show a Home Assistant notification when something goes wrong.
+homeassistant_api: true

@@ -1,0 +1,148 @@
+"""Run with: python -m unittest discover tests"""
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from collections import Counter
+from datetime import date, datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT / "trash_plan_bot" / "app"))
+import main
+import plan
+
+ROWS = [{"date": "2026-12-31", "bin": "Bio"}]
+
+
+class PlanTest(unittest.TestCase):
+    def test_bundled_plan(self):
+        rows, warnings = plan.parse_csv(main.BUNDLED_PLAN.read_bytes())
+        self.assertEqual(warnings, [])
+        counts = Counter((r["date"][:4], r["bin"]) for r in rows)
+        for year in ("2026", "2027"):
+            self.assertIn(counts[year, "Restmüll"], (26, 27))
+            self.assertIn(counts[year, "Bio"], (26, 27))
+            self.assertIn(counts[year, "Papier"], (12, 13))
+            self.assertIn(counts[year, "Plastik"], (12, 13))
+        # Dates moved by public holidays, checked by eye against the PDFs
+        for row in (("2026-12-23", "Restmüll"), ("2027-04-02", "Restmüll"), ("2027-05-21", "Bio")):
+            self.assertIn({"date": row[0], "bin": row[1]}, rows)
+
+    def test_csv_round_trip_and_excel_encoding(self):
+        rows, _ = plan.parse_csv(main.BUNDLED_PLAN.read_bytes())
+        self.assertEqual(plan.parse_csv(plan.to_csv(rows).encode())[0], rows)
+        self.assertEqual(plan.parse_csv("Datum;Tonne\n1.2.27;restmüll".encode("cp1252"))[0],
+                         [{"date": "2027-02-01", "bin": "Restmüll"}])
+
+    def test_bad_uploads(self):
+        for bad in (b"%PDF-1.7", b"", b"1.2.27;Schadstoffe", b"30.2.27;Bio"):
+            with self.assertRaises(ValueError):
+                plan.parse_csv(bad)
+
+    def test_merge_and_extend(self):
+        def rows(*days):
+            return [{"date": d, "bin": "Bio"} for d in days]
+        old, new = rows("2027-09-23", "2027-10-07", "2028-01-05"), rows("2027-10-01", "2027-12-08")
+        self.assertEqual([r["date"] for r in plan.merge(old, new)],
+                         ["2027-09-23", "2027-10-01", "2027-12-08", "2028-01-05"])
+        self.assertEqual([r["date"] for r in plan.extend(rows("2027-10-07"), new)], ["2027-10-07", "2027-12-08"])
+        self.assertEqual(plan.extend([], new), new)
+
+    def test_message(self):
+        text = plan.message_for(date(2026, 12, 31), ROWS, main.DEFAULTS)
+        for part in ("automatisch versendet", "Donnerstag, 31.12.2026", "Tonne(n): 🟢 Bio\n", "An der Reihe: Lennard"):
+            self.assertIn(part, text)
+
+    def test_several_bins_make_one_message(self):
+        rows = ROWS + [{"date": "2026-12-31", "bin": "Plastik"}]
+        text = plan.message_for(date(2026, 12, 31), rows, main.DEFAULTS)
+        self.assertIn("🟢 Bio und 🟡 Plastik", text)
+        self.assertEqual(text.count("Lennard"), 1)
+
+    def test_due(self):
+        def due(when, sent=(), **changes):
+            return plan.due_pickup(datetime.fromisoformat(when), ROWS, {**main.DEFAULTS, **changes}, sent)
+        self.assertIsNone(due("2026-12-30T17:59"))
+        self.assertEqual(due("2026-12-30T18:00"), date(2026, 12, 31))
+        self.assertEqual(due("2026-12-30T23:59"), date(2026, 12, 31))  # catch-up
+        self.assertIsNone(due("2026-12-31T18:00"))
+        self.assertIsNone(due("2026-12-30T18:00", sent={"2026-12-31": "x"}))
+        self.assertIsNone(due("2026-12-30T18:00", enabled=False))
+
+
+class SchedulerTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.requests, self.status, self.answer = [], 200, {}
+        test = self
+
+        class FakeWhatsApp(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                test.requests.append((self.path, json.loads(body)))
+                self.send_response(test.status)
+                self.end_headers()
+                self.wfile.write(json.dumps(test.answer).encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), FakeWhatsApp)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for name, value in (("DATA", Path(tmp.name)), ("WHATSAPP_URL", f"http://127.0.0.1:{server.server_port}")):
+            patcher = mock.patch.object(main, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        main.save("plan.json", ROWS)
+        main.save("settings.json", {"group": "1@g.us"})
+
+    def test_sends_exactly_once_even_after_restart(self):
+        for minute in range(3):
+            main.Scheduler().tick(datetime(2026, 12, 30, 18, minute))
+        self.assertEqual(len(self.requests), 1)
+        path, body = self.requests[0]
+        self.assertEqual((path, body["group"]), ("/send", "1@g.us"))
+        self.assertIn("Lennard", body["text"])
+
+    def test_failure_is_retried_after_a_pause(self):
+        scheduler = main.Scheduler()
+        self.status, self.answer = 500, {"error": "WhatsApp is not linked", "maybe_sent": False}
+        scheduler.tick(datetime(2026, 12, 30, 18, 0))
+        scheduler.tick(datetime(2026, 12, 30, 18, 5))
+        self.assertEqual(len(self.requests), 1)
+        self.assertIn("not linked", main.get_state()["last_error"])
+        self.status, self.answer = 200, {}
+        scheduler.tick(datetime(2026, 12, 30, 18, 10))
+        scheduler.tick(datetime(2026, 12, 30, 18, 30))
+        self.assertEqual(len(self.requests), 2)
+        self.assertIsNone(main.get_state()["last_error"])
+
+    def test_unclear_result_is_tried_at_most_twice(self):
+        scheduler = main.Scheduler()
+        self.status, self.answer = 500, {"error": "not confirmed", "maybe_sent": True}
+        for minute in range(0, 60, 10):
+            scheduler.tick(datetime(2026, 12, 30, 18, minute))
+        self.assertEqual(len(self.requests), 2)
+
+    def test_bundled_plan_keeps_own_changes(self):
+        main.add_bundled_plan()
+        rows = main.load("plan.json", [])
+        self.assertEqual(rows[0], ROWS[0])
+        self.assertEqual(rows[-1]["date"], "2027-12-30")
+
+    def test_settings_validation(self):
+        for bad in ({"time": "25:00"}, {"template": "{nmae}"}, {"template": " "}):
+            with self.assertRaises(ValueError):
+                main.clean_settings(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
