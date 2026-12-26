@@ -47,11 +47,11 @@ table { border-collapse:collapse; width:100%; } th { text-align:left; font-size:
     <h2>End of the plan</h2>
     <label class="inline"><input type="checkbox" id="end_enabled"> Announce that a new plan is needed</label>
     <p id="endInfo"></p>
-    <label for="end_before">How many messages before the plan runs out</label><input type="number" id="end_before" min="1" max="20" required>
-    <p class="dim">1 = with the last message, 2 = with the second-to-last, and so on. From then on Home Assistant also shows a notification every day until a new plan is saved.</p>
-    <label for="end_template">Text added to that message</label><textarea id="end_template" rows="3"></textarea>
+    <label for="end_before">How many of the last messages get this text</label><input type="number" id="end_before" min="1" max="20" required>
+    <p class="dim">1 = only the last message, 5 = each of the last five. From the first of them on, Home Assistant also shows a notification every day until a new plan is saved.</p>
+    <label for="end_template">Text added to these messages</label><textarea id="end_template" rows="3"></textarea>
     <p class="dim">Filled in automatically: {enddatum}. WhatsApp formatting: *bold*, _italic_, ~crossed out~</p>
-    <div id="endPreviewBox"><label>Preview of the whole message, from the saved plan</label><pre id="endPreview"></pre></div>
+    <div id="endPreviewBox"><label>Preview of the first message with this text, from the saved plan</label><pre id="endPreview"></pre></div>
   </section>
 
   <section id="plan">
@@ -191,7 +191,7 @@ async function previewEnd() {
     else {
       const when = `${DAYS[weekday(day)]}, ${german(day)} at ${time}`;
       const off = !end.past && !$("enabled").checked;
-      say("endInfo", (end.past ? `Was due on ${when}.` : `Will be sent on ${when}.`) + ` The plan ends on ${german(end.last)}.`
+      say("endInfo", (end.past ? `Added to every message since ${when}.` : `Added to every message from ${when} on.`) + ` The plan ends on ${german(end.last)}.`
         + (off ? " Automatic reminders are switched off, so only Home Assistant will show it." : ""), end.past || off);
     }
   } catch (e) { say("endInfo", e.message, true); }

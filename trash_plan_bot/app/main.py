@@ -38,7 +38,7 @@ DEFAULTS = {
         "An der Reihe: {name}\n\n"
         "(Diese Nachricht wurde automatisch versendet.)"
     ),
-    # Added to one of the last reminders; 1 = the last one, 2 = the second-to-last
+    # Added to the last `end_before` reminders of the plan
     "end_enabled": True,
     "end_before": 2,
     "end_template": "⚠️ Der Müllplan endet am {enddatum}. Bitte den neuen Plan hochladen.",
@@ -258,7 +258,7 @@ def api_preview(body):
 
 
 def api_preview_end(body):
-    """When the end of the plan is announced, and the message that does it."""
+    """When the end of the plan is first announced, and the message that does it."""
     settings, rows = clean_settings(json.loads(body)), load("plan.json", [])
     notice = plan.end_notice(rows, settings)
     if notice is None:

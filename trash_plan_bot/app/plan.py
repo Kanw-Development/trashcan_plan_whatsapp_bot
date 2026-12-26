@@ -92,10 +92,10 @@ def fill(template, values):
 
 
 def end_notice(rows, settings):
-    """(pickup, last): the pickup whose reminder announces the end of the plan, and the last pickup.
+    """(pickup, last): the first pickup whose reminder announces the end of the plan, and the last pickup.
 
     None if the notice is switched off or there is no plan. A plan with fewer
-    pickups than `end_before` announces its end in the first reminder.
+    pickups than `end_before` announces its end in every reminder.
     """
     days = sorted({r["date"] for r in rows})
     if not settings["end_enabled"] or not days:
@@ -116,7 +116,7 @@ def message_for(day, rows, settings):
     }
     text = fill(settings["template"], values)
     notice = end_notice(rows, settings)
-    if notice and notice[0] == day:
+    if notice and notice[0] <= day:
         text += "\n\n" + fill(settings["end_template"], {"enddatum": f"{notice[1]:%d.%m.%Y}"})
     return text
 
@@ -136,7 +136,7 @@ def due_pickup(now, rows, settings, sent):
 
 
 def plan_ending(now, rows, settings):
-    """The last pickup date once the reminder with the end notice is due, else None."""
+    """The last pickup date once the first reminder with the end notice is due, else None."""
     notice = end_notice(rows, settings)
     if notice is None:
         return None

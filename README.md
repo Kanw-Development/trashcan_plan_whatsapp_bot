@@ -54,7 +54,7 @@ Everything is on the **Müllplan** page in the Home Assistant sidebar.
 | What | How |
 | --- | --- |
 | Time, name, text, on/off | *Message* section |
-| Notice that the plan is ending: on/off, when, text | *End of the plan* section, which also shows the date it will be sent |
+| Notice that the plan is ending: on/off, when, text | *End of the plan* section, which also shows the date it starts |
 | Move, add or delete a date | Edit the row in *Plan* |
 | New yearly plan | *Upload new plan* (CSV with the columns `Datum;Tonne`), check the table, save |
 
@@ -69,9 +69,9 @@ An uploaded plan replaces the period it covers; dates outside it stay.
   notification. If WhatsApp does not confirm a message, the bot tries only once
   more, so in rare cases a message can arrive twice.
 - WhatsApp unlinks all linked devices if the phone is not used for about two weeks.
-- One of the last WhatsApp messages also says that the plan is ending, by default
-  the second-to-last. From then on Home Assistant shows a notification every day
-  until a new plan is saved. Both can be changed or switched off together under
+- The last WhatsApp messages of the plan also say that it is ending, by default
+  the last two. From the first of them on, Home Assistant shows a notification
+  every day until a new plan is saved. Both can be changed or switched off together under
   *End of the plan*. Several bins on one day count as one message.
 
 ## Dates for a new year

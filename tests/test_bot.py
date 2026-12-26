@@ -64,19 +64,19 @@ class PlanTest(unittest.TestCase):
         self.assertIn("🟢 Bio und 🟡 Plastik", text)
         self.assertEqual(text.count("Lennard"), 1)
 
-    def test_second_to_last_message_announces_the_end(self):
+    def test_last_messages_announce_the_end(self):
         rows = [{"date": d, "bin": "Bio"} for d in ("2027-12-14", "2027-12-22", "2027-12-30")]
         notes = ["Müllplan endet am 30.12.2027" in plan.message_for(date.fromisoformat(r["date"]), rows, main.DEFAULTS)
                  for r in rows]
-        self.assertEqual(notes, [False, True, False])
+        self.assertEqual(notes, [False, True, True])
 
         def announced(**changes):
             settings = {**main.DEFAULTS, "end_template": "*Ende* {enddatum}", **changes}
             return [r["date"][-2:] for r in rows
                     if "\n\n*Ende* 30.12.2027" in plan.message_for(date.fromisoformat(r["date"]), rows, settings)]
         self.assertEqual(announced(end_before=1), ["30"])
-        self.assertEqual(announced(end_before=3), ["14"])
-        self.assertEqual(announced(end_before=20), ["14"])  # plan is shorter
+        self.assertEqual(announced(end_before=3), ["14", "22", "30"])
+        self.assertEqual(announced(end_before=20), ["14", "22", "30"])  # plan is shorter
         self.assertEqual(announced(end_enabled=False), [])
 
     def test_due(self):
