@@ -97,7 +97,11 @@ def message_for(day, rows, settings):
         "name": settings["person"],
     }
     # Plain replacement, so stray braces in the template can never raise.
-    return re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), settings["template"]).strip()
+    text = re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), settings["template"]).strip()
+    days = sorted({r["date"] for r in rows})
+    if day.isoformat() == days[-2:][0]:  # second-to-last reminder
+        text += f"\n\n⚠️ Der Müllplan endet am {date.fromisoformat(days[-1]):%d.%m.%Y}. Bitte den neuen Plan hochladen."
+    return text
 
 
 def due_pickup(now, rows, settings, sent):
@@ -112,3 +116,14 @@ def due_pickup(now, rows, settings, sent):
     if tomorrow.isoformat() in sent or not any(r["date"] == tomorrow.isoformat() for r in rows):
         return None
     return tomorrow
+
+
+def plan_ending(now, rows, settings):
+    """The last pickup date once the second-to-last reminder is due, else None."""
+    days = sorted({r["date"] for r in rows})
+    if not days:
+        return None
+    reminder_day = date.fromisoformat(days[-2:][0]) - timedelta(days=1)
+    if (now.date(), now.strftime("%H:%M")) < (reminder_day, settings["time"]):
+        return None
+    return date.fromisoformat(days[-1])

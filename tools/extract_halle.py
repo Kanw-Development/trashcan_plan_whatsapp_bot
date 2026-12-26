@@ -2,6 +2,7 @@
 
 pip install pymupdf
 python tools/extract_halle.py 5 halle_2026.pdf halle_2027.pdf > trash_plan_bot/app/plan.csv
+On Windows, convert_pdf.bat does both for a PDF that is dropped onto it.
 
 A bin in the calendar is a drawing with the district number printed on it. The
 number comes from the PDF text, the kind of bin from the colour around it.
@@ -99,11 +100,16 @@ def main(district, *files):
                 month, year = MONTHS.index(titles[0][1]) + 1, int(titles[0][2])
                 rows += read_month(page, year, month, district, seen)
         year = max(day.year for day in seen)
-        if missing := sorted({date(year, 1, 1) + timedelta(days=n) for n in range(365)} - seen):
+        length = (date(year + 1, 1, 1) - date(year, 1, 1)).days
+        if missing := sorted({date(year, 1, 1) + timedelta(days=n) for n in range(length)} - seen):
             raise SystemExit(f"{file}: {len(missing)} days not found, the first is {missing[0]}")
     rows = plan.clean_rows(rows)
     for warning in plan.check_rows(rows):
         print(warning, file=sys.stderr)
+    sys.stderr.reconfigure(encoding="utf-8")
+    print(f"{len(rows)} pickups from {rows[0]['date']} to {rows[-1]['date']}:", file=sys.stderr)
+    for name, count in Counter(r["bin"] for r in rows).items():
+        print(f"  {name}: {count}", file=sys.stderr)
     sys.stdout.reconfigure(encoding="utf-8", newline="")
     sys.stdout.write(plan.to_csv(rows))
 

@@ -160,7 +160,7 @@ class Scheduler:
     def tick(self, now):
         with lock:
             settings, rows, state = get_settings(), load("plan.json", []), get_state()
-        self.check_plan_end(now, rows)
+        self.check_plan_end(now, rows, settings)
         pickup = plan.due_pickup(now, rows, settings, state["sent"])
         if pickup is None or now < self.next_try:
             return
@@ -187,11 +187,9 @@ class Scheduler:
                 state["sent"] = dict(sorted(state["sent"].items())[-100:])
             save("state.json", state)
 
-    def check_plan_end(self, now, rows):
-        if not rows or self.plan_end_warned == now.date():
-            return
-        last = date.fromisoformat(rows[-1]["date"])
-        if (last - now.date()).days <= 14:
+    def check_plan_end(self, now, rows, settings):
+        last = plan.plan_ending(now, rows, settings)
+        if last and self.plan_end_warned != now.date():
             self.plan_end_warned = now.date()
             notify_ha("plan_end", f"The trash plan ends on {last:%d.%m.%Y}. Please upload the new one.")
 

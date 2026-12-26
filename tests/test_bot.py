@@ -64,6 +64,12 @@ class PlanTest(unittest.TestCase):
         self.assertIn("🟢 Bio und 🟡 Plastik", text)
         self.assertEqual(text.count("Lennard"), 1)
 
+    def test_second_to_last_message_announces_the_end(self):
+        rows = [{"date": d, "bin": "Bio"} for d in ("2027-12-14", "2027-12-22", "2027-12-30")]
+        notes = ["Müllplan endet am 30.12.2027" in plan.message_for(date.fromisoformat(r["date"]), rows, main.DEFAULTS)
+                 for r in rows]
+        self.assertEqual(notes, [False, True, False])
+
     def test_due(self):
         def due(when, sent=(), **changes):
             return plan.due_pickup(datetime.fromisoformat(when), ROWS, {**main.DEFAULTS, **changes}, sent)
@@ -73,6 +79,19 @@ class PlanTest(unittest.TestCase):
         self.assertIsNone(due("2026-12-31T18:00"))
         self.assertIsNone(due("2026-12-30T18:00", sent={"2026-12-31": "x"}))
         self.assertIsNone(due("2026-12-30T18:00", enabled=False))
+
+    def test_plan_ending(self):
+        # Two bins on one day are one reminder, so the second-to-last one is for the 16th.
+        rows = [{"date": d, "bin": b} for d, b in (
+            ("2027-12-14", "Papier"), ("2027-12-16", "Bio"), ("2027-12-22", "Bio"), ("2027-12-22", "Plastik"))]
+
+        def ending(when, rows=rows):
+            return plan.plan_ending(datetime.fromisoformat(when), rows, main.DEFAULTS)
+        self.assertIsNone(ending("2027-12-15T17:59"))
+        for when in ("2027-12-15T18:00", "2027-12-16T08:00", "2028-01-05T08:00"):
+            self.assertEqual(ending(when), date(2027, 12, 22))
+        self.assertIsNone(ending("2027-12-15T18:00", []))
+        self.assertEqual(ending("2026-12-30T18:00", ROWS), date(2026, 12, 31))
 
 
 class SchedulerTest(unittest.TestCase):
@@ -131,6 +150,17 @@ class SchedulerTest(unittest.TestCase):
         for minute in range(0, 60, 10):
             scheduler.tick(datetime(2026, 12, 30, 18, minute))
         self.assertEqual(len(self.requests), 2)
+
+    def test_plan_end_is_notified_once_a_day(self):
+        main.save("plan.json", [{"date": "2026-12-23", "bin": "Restmüll"}] + ROWS)
+        scheduler = main.Scheduler()
+        with mock.patch.object(main, "notify_ha") as notify:
+            scheduler.tick(datetime(2026, 12, 22, 17, 59))
+            notify.assert_not_called()
+            scheduler.tick(datetime(2026, 12, 22, 18, 0))
+            scheduler.tick(datetime(2026, 12, 22, 18, 1))
+        notify.assert_called_once()
+        self.assertIn("31.12.2026", notify.call_args[0][1])
 
     def test_bundled_plan_keeps_own_changes(self):
         main.add_bundled_plan()

@@ -1,5 +1,5 @@
 name: Trash Plan WhatsApp Bot
-version: "1.0.0"
+version: "1.1.0"
 slug: trash_plan_whatsapp_bot
 description: Sends a WhatsApp group message the day before each trash pickup
 arch:

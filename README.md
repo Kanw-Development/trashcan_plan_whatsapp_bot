@@ -68,19 +68,39 @@ An uploaded plan replaces the period it covers; dates outside it stay.
   notification. If WhatsApp does not confirm a message, the bot tries only once
   more, so in rare cases a message can arrive twice.
 - WhatsApp unlinks all linked devices if the phone is not used for about two weeks.
-- Two weeks before the plan ends, Home Assistant shows a reminder to upload a new one.
+- When the second-to-last reminder of the plan is due, Home Assistant shows a
+  notification that the plan is ending. It comes back daily until a new plan is
+  saved. The second-to-last WhatsApp message also says so, once, in the group.
 
 ## Dates for a new year
 
-```sh
-pip install pymupdf
-python tools/extract_halle.py 5 umweltkalender_2028.pdf > plan.csv
-```
+The WhatsApp group and Home Assistant tell you when the plan is about to end. The app reads
+only CSV, so the city's PDF has to be converted first.
 
-Upload `plan.csv` on the page. Alternatively replace `trash_plan_bot/app/plan.csv`
-and raise the version: dates after the end of the stored plan are added on update.
-The script stops if the layout of the calendar has changed. Compare a few dates
-with the PDF anyway.
+1. Download the new PDF from the city's
+   [Umweltkalender page](https://www.hallewestfalen.de/portal/seiten/umweltkalender-900000831-22700.html).
+2. Convert it. This needs [Python](https://www.python.org/downloads/) and a copy of
+   this repository.
+   - **Windows:** drag the PDF onto `tools/convert_pdf.bat`. The CSV for district 5
+     appears next to the PDF, with the same name; an older one is replaced. The
+     first run needs internet access. For another district run
+     `tools\convert_pdf.bat umweltkalender_2028.pdf 3`.
+   - **Other systems:**
+
+     ```sh
+     pip install pymupdf
+     python tools/extract_halle.py 5 umweltkalender_2028.pdf > plan.csv
+     ```
+
+3. Compare a few dates with the PDF, especially around public holidays. The script
+   stops if the layout of the calendar has changed; it then has to be adapted.
+4. In Home Assistant open **Müllplan** → *Upload new plan (CSV)*, choose the file,
+   check the table and press *Save changes*. Nothing is stored before you save.
+
+The remaining dates of the old year stay, so you can upload the new plan early.
+
+Alternatively replace `trash_plan_bot/app/plan.csv` and raise the version: dates
+after the end of the stored plan are added on update.
 
 ## Development
 
