@@ -38,6 +38,10 @@ DEFAULTS = {
         "An der Reihe: {name}\n\n"
         "(Diese Nachricht wurde automatisch versendet.)"
     ),
+    # Added to one of the last reminders; 1 = the last one, 2 = the second-to-last
+    "end_enabled": True,
+    "end_before": 2,
+    "end_template": "⚠️ Der Müllplan endet am {enddatum}. Bitte den neuen Plan hochladen.",
     "group": "",  # WhatsApp group id, ends with @g.us
 }
 
@@ -74,11 +78,16 @@ def clean_settings(new):
     s = {key: new.get(key, default) for key, default in get_settings().items()}
     if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(s["time"])):
         raise ValueError("Time must look like 18:00")
-    if not str(s["template"]).strip():
-        raise ValueError("The message must not be empty")
-    unknown = set(re.findall(r"\{(\w+)\}", s["template"])) - set(plan.PLACEHOLDERS)
-    if unknown:
-        raise ValueError("Unknown placeholder: " + ", ".join("{%s}" % u for u in sorted(unknown)))
+    for key, allowed in (("template", plan.PLACEHOLDERS), ("end_template", plan.END_PLACEHOLDERS)):
+        if not str(s[key]).strip():
+            raise ValueError("The message must not be empty")
+        unknown = set(re.findall(r"\{(\w+)\}", s[key])) - set(allowed)
+        if unknown:
+            raise ValueError("Unknown placeholder: " + ", ".join("{%s}" % u for u in sorted(unknown)))
+    if not re.fullmatch(r"[1-9]|1\d|20", str(s["end_before"])):
+        raise ValueError("The end of the plan can be announced 1 to 20 messages before it runs out")
+    s["end_before"] = int(s["end_before"])
+    s["end_enabled"] = bool(s["end_enabled"])
     s["person"] = str(s["person"]).strip()
     s["enabled"] = bool(s["enabled"])
     return s
@@ -248,6 +257,18 @@ def api_preview(body):
     return {"message": next_message(clean_settings(json.loads(body)))}
 
 
+def api_preview_end(body):
+    """When the end of the plan is announced, and the message that does it."""
+    settings, rows = clean_settings(json.loads(body)), load("plan.json", [])
+    notice = plan.end_notice(rows, settings)
+    if notice is None:
+        return {"send": None}
+    pickup, last = notice
+    send = datetime.fromisoformat(f"{pickup - timedelta(days=1)}T{settings['time']}")
+    return {"send": send.isoformat(timespec="minutes"), "past": send <= datetime.now(),
+            "last": last.isoformat(), "message": plan.message_for(pickup, rows, settings)}
+
+
 def api_test(_body):
     settings = get_settings()
     text = next_message(settings)
@@ -261,6 +282,7 @@ POST = {
     "/api/settings": api_save_settings,
     "/api/import": api_import,
     "/api/preview": api_preview,
+    "/api/preview_end": api_preview_end,
     "/api/test": api_test,
     "/api/link": lambda _body: whatsapp("/link", {}),
     "/api/unlink": lambda _body: whatsapp("/unlink", {}),

@@ -70,6 +70,15 @@ class PlanTest(unittest.TestCase):
                  for r in rows]
         self.assertEqual(notes, [False, True, False])
 
+        def announced(**changes):
+            settings = {**main.DEFAULTS, "end_template": "*Ende* {enddatum}", **changes}
+            return [r["date"][-2:] for r in rows
+                    if "\n\n*Ende* 30.12.2027" in plan.message_for(date.fromisoformat(r["date"]), rows, settings)]
+        self.assertEqual(announced(end_before=1), ["30"])
+        self.assertEqual(announced(end_before=3), ["14"])
+        self.assertEqual(announced(end_before=20), ["14"])  # plan is shorter
+        self.assertEqual(announced(end_enabled=False), [])
+
     def test_due(self):
         def due(when, sent=(), **changes):
             return plan.due_pickup(datetime.fromisoformat(when), ROWS, {**main.DEFAULTS, **changes}, sent)
@@ -91,6 +100,7 @@ class PlanTest(unittest.TestCase):
         for when in ("2027-12-15T18:00", "2027-12-16T08:00", "2028-01-05T08:00"):
             self.assertEqual(ending(when), date(2027, 12, 22))
         self.assertIsNone(ending("2027-12-15T18:00", []))
+        self.assertIsNone(plan.plan_ending(datetime(2027, 12, 20), rows, {**main.DEFAULTS, "end_enabled": False}))
         self.assertEqual(ending("2026-12-30T18:00", ROWS), date(2026, 12, 31))
 
 
@@ -168,8 +178,19 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(rows[0], ROWS[0])
         self.assertEqual(rows[-1]["date"], "2027-12-30")
 
+    def test_end_preview(self):
+        def preview(**changes):
+            return main.api_preview_end(json.dumps(changes).encode())
+        main.save("plan.json", [{"date": d, "bin": "Bio"} for d in ("2099-12-14", "2099-12-22", "2099-12-30")])
+        end = preview(end_before="3", time="17:30")
+        self.assertEqual((end["send"], end["past"], end["last"]), ("2099-12-13T17:30", False, "2099-12-30"))
+        self.assertIn("endet am 30.12.2099", end["message"])
+        self.assertIsNone(preview(end_enabled=False)["send"])
+
     def test_settings_validation(self):
-        for bad in ({"time": "25:00"}, {"template": "{nmae}"}, {"template": " "}):
+        self.assertEqual(main.clean_settings({"end_before": "3"})["end_before"], 3)
+        for bad in ({"time": "25:00"}, {"template": "{nmae}"}, {"template": " "}, {"end_template": " "},
+                    {"end_template": "{datum}"}, {"end_before": "0"}, {"end_before": ""}, {"end_before": 21}):
             with self.assertRaises(ValueError):
                 main.clean_settings(bad)
 

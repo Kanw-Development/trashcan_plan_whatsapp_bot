@@ -43,6 +43,17 @@ table { border-collapse:collapse; width:100%; } th { text-align:left; font-size:
     <label>Preview for the next pickup in the saved plan</label><pre id="preview"></pre>
   </section>
 
+  <section>
+    <h2>End of the plan</h2>
+    <label class="inline"><input type="checkbox" id="end_enabled"> Announce that a new plan is needed</label>
+    <p id="endInfo"></p>
+    <label for="end_before">How many messages before the plan runs out</label><input type="number" id="end_before" min="1" max="20" required>
+    <p class="dim">1 = with the last message, 2 = with the second-to-last, and so on. From then on Home Assistant also shows a notification every day until a new plan is saved.</p>
+    <label for="end_template">Text added to that message</label><textarea id="end_template" rows="3"></textarea>
+    <p class="dim">Filled in automatically: {enddatum}. WhatsApp formatting: *bold*, _italic_, ~crossed out~</p>
+    <div id="endPreviewBox"><label>Preview of the whole message, from the saved plan</label><pre id="endPreview"></pre></div>
+  </section>
+
   <section id="plan">
     <h2>Plan</h2>
     <div class="row">
@@ -69,7 +80,8 @@ table { border-collapse:collapse; width:100%; } th { text-align:left; font-size:
 
 <script>
 const $ = id => document.getElementById(id);
-const FIELDS = ["time", "person", "template", "group"];
+const TEXTS = ["time", "person", "template", "end_before", "end_template"], FIELDS = [...TEXTS, "group"];
+const CHECKS = ["enabled", "end_enabled"];
 const DAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
 let rows = [], bins = {}, today = "", dirty = false;
 
@@ -91,7 +103,8 @@ const german = iso => iso.split("-").reverse().join(".");
 const weekday = iso => iso ? new Date(iso + "T12:00").getDay() : null;
 
 function settings() {
-  const s = { enabled: $("enabled").checked };
+  const s = {};
+  for (const c of CHECKS) s[c] = $(c).checked;
   for (const f of FIELDS) s[f] = $(f).value;
   return s;
 }
@@ -154,8 +167,8 @@ function show(data) {
   const s = data.settings;
   rows = data.plan;
   bins = data.bins;
-  $("enabled").checked = s.enabled;
-  for (const f of ["time", "person", "template"]) $(f).value = s[f];
+  for (const c of CHECKS) $(c).checked = s[c];
+  for (const f of TEXTS) $(f).value = s[f];
   setOptions("group", [...$("group").options].filter(o => o.value).map(o => ({ value: o.value, text: o.textContent })), s.group);
   drawRows(); drawStatus(data);
   dirty = false; $("save").disabled = true; $("test").disabled = false;
@@ -166,6 +179,24 @@ function schedulePreview() { clearTimeout(previewTimer); previewTimer = setTimeo
 async function preview() {
   try { $("preview").textContent = (await api("preview", settings())).message; $("preview").className = ""; }
   catch (e) { $("preview").textContent = e.message; $("preview").className = "bad"; }
+  previewEnd();
+}
+async function previewEnd() {
+  let end = {};
+  try {
+    end = await api("preview_end", settings());
+    const [day, time] = (end.send || "").split("T");
+    if (!$("end_enabled").checked) say("endInfo", "Switched off. Nobody is told when the plan runs out.", true);
+    else if (!end.send) say("endInfo", "There is no plan yet.", true);
+    else {
+      const when = `${DAYS[weekday(day)]}, ${german(day)} at ${time}`;
+      const off = !end.past && !$("enabled").checked;
+      say("endInfo", (end.past ? `Was due on ${when}.` : `Will be sent on ${when}.`) + ` The plan ends on ${german(end.last)}.`
+        + (off ? " Automatic reminders are switched off, so only Home Assistant will show it." : ""), end.past || off);
+    }
+  } catch (e) { say("endInfo", e.message, true); }
+  $("endPreviewBox").hidden = !end.message;
+  $("endPreview").textContent = end.message || "";
 }
 async function loadGroups() {
   say("groupResult", "Loading …");
@@ -192,7 +223,7 @@ async function pollWhatsApp() {
   waTimer = setTimeout(pollWhatsApp, w.state === "connected" ? 15000 : 2000);
 }
 
-for (const id of ["enabled", ...FIELDS]) $(id).addEventListener("input", changed);
+for (const id of [...CHECKS, ...FIELDS]) $(id).addEventListener("input", changed);
 $("loadGroups").onclick = loadGroups;
 $("link").onclick = async () => { await api("link", {}).catch(e => say("waStatus", e.message, true)); pollWhatsApp(); };
 $("unlink").onclick = async () => {

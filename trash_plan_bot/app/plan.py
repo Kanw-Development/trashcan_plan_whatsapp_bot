@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 PLACEHOLDERS = ("wochentag", "datum", "tonnen", "name")
+END_PLACEHOLDERS = ("enddatum",)
 # Same colours as in the Umweltkalender of Halle (Westf.)
 BINS = {"Restmüll": "⚫", "Bio": "🟢", "Papier": "🔵", "Plastik": "🟡"}
 
@@ -85,6 +86,23 @@ def extend(existing, bundled):
     return existing + [r for r in bundled if r["date"] > last]
 
 
+def fill(template, values):
+    """Plain replacement, so stray braces in the template can never raise."""
+    return re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), template).strip()
+
+
+def end_notice(rows, settings):
+    """(pickup, last): the pickup whose reminder announces the end of the plan, and the last pickup.
+
+    None if the notice is switched off or there is no plan. A plan with fewer
+    pickups than `end_before` announces its end in the first reminder.
+    """
+    days = sorted({r["date"] for r in rows})
+    if not settings["end_enabled"] or not days:
+        return None
+    return date.fromisoformat(days[-settings["end_before"]:][0]), date.fromisoformat(days[-1])
+
+
 def message_for(day, rows, settings):
     """One message with all bins that are collected on `day`, or None."""
     bins = [f"{BINS[r['bin']]} {r['bin']}" for r in rows if r["date"] == day.isoformat()]
@@ -96,11 +114,10 @@ def message_for(day, rows, settings):
         "tonnen": " und ".join(filter(None, [", ".join(bins[:-1]), bins[-1]])),
         "name": settings["person"],
     }
-    # Plain replacement, so stray braces in the template can never raise.
-    text = re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), settings["template"]).strip()
-    days = sorted({r["date"] for r in rows})
-    if day.isoformat() == days[-2:][0]:  # second-to-last reminder
-        text += f"\n\n⚠️ Der Müllplan endet am {date.fromisoformat(days[-1]):%d.%m.%Y}. Bitte den neuen Plan hochladen."
+    text = fill(settings["template"], values)
+    notice = end_notice(rows, settings)
+    if notice and notice[0] == day:
+        text += "\n\n" + fill(settings["end_template"], {"enddatum": f"{notice[1]:%d.%m.%Y}"})
     return text
 
 
@@ -119,11 +136,11 @@ def due_pickup(now, rows, settings, sent):
 
 
 def plan_ending(now, rows, settings):
-    """The last pickup date once the second-to-last reminder is due, else None."""
-    days = sorted({r["date"] for r in rows})
-    if not days:
+    """The last pickup date once the reminder with the end notice is due, else None."""
+    notice = end_notice(rows, settings)
+    if notice is None:
         return None
-    reminder_day = date.fromisoformat(days[-2:][0]) - timedelta(days=1)
-    if (now.date(), now.strftime("%H:%M")) < (reminder_day, settings["time"]):
+    pickup, last = notice
+    if (now.date(), now.strftime("%H:%M")) < (pickup - timedelta(days=1), settings["time"]):
         return None
-    return date.fromisoformat(days[-1])
+    return last
